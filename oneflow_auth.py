@@ -67,19 +67,29 @@ def find_str(obj, names: tuple[str, ...]) -> str | None:
     return None
 
 
-def find_dicts_with(obj, key: str) -> list[dict]:
-    """Todos os dicts (em qualquer nível) que possuem a chave `key`."""
+def find_dicts_with(obj, *keys: str) -> list[dict]:
+    """Todos os dicts (em qualquer nível) que possuem alguma das chaves `keys`."""
     out = []
     stack = [obj]
     while stack:
         o = stack.pop()
         if isinstance(o, dict):
-            if key in o:
+            if any(k in o for k in keys):
                 out.append(o)
             stack.extend(o.values())
         elif isinstance(o, list):
             stack.extend(o)
     return out
+
+
+def find_str_or_int(obj, name: str) -> int | None:
+    for k, v in walk(obj):
+        if str(k).lower() == name:
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+    return None
 
 
 def mask(obj):
@@ -198,25 +208,29 @@ class OneFlowAuth:
         """Todas as empresas do escritório: [{'cnpj','nome','app_hash','raw'}]."""
         companies, seen, raw_pages = [], set(), []
         for pagina in range(1, 200):
-            r = http("GET", f"{REST}/oneflow/escritorio/empresas/listar", params={"pagina": pagina},
-                     headers={"Authorization": f"Bearer {self.office_token()}", "Accept": "application/json"})
-            if r.status_code == 401:
-                self.office_token(force=True)
-                continue
+            for attempt in (0, 1):  # renova o token do escritório 1x se vier 401
+                r = http("GET", f"{REST}/oneflow/escritorio/empresas/listar", params={"pagina": pagina},
+                         headers={"Authorization": f"Bearer {self.office_token(force=attempt == 1)}",
+                                  "Accept": "application/json"})
+                if r.status_code != 401:
+                    break
             if r.status_code >= 400:
                 raise AuthError(f"empresas/listar pagina={pagina}: HTTP {r.status_code}")
             data = body_of(r)
             raw_pages.append(data)
-            items = find_dicts_with(data, "app_hash")
-            new = [i for i in items if i["app_hash"] not in seen]
-            if not new:
-                break
-            for i in new:
-                seen.add(i["app_hash"])
+            items = find_dicts_with(data, "apphash", "app_hash")  # real: "apphash"; doc de apps: "app_hash"
+            for i in items:
+                h = i.get("apphash") or i.get("app_hash")
+                if not h or h in seen:
+                    continue
+                seen.add(h)
                 cnpj = next((v for k, v in i.items() if "cnpj" in k.lower() and isinstance(v, str)), "")
                 nome = next((v for k, v in i.items() if k.lower() in ("razao", "razao_social", "razaosocial", "nome", "name")
                              and isinstance(v, str)), "")
-                companies.append({"cnpj": digits(cnpj), "nome": nome, "app_hash": i["app_hash"], "raw": i})
+                companies.append({"cnpj": digits(cnpj), "nome": nome, "app_hash": h, "raw": i})
+            total = find_str_or_int(data, "totalpaginas")
+            if not items or (total is not None and pagina >= total):
+                break
         self.last_raw_pages = raw_pages
         return companies
 
@@ -231,6 +245,10 @@ class OneFlowAuth:
             raise AuthError(f"CNPJ {cnpj} não encontrado na lista de empresas do escritório")
         self._company_tokens[cnpj] = self._app_token(self._hashes[cnpj])
         return self._company_tokens[cnpj]
+
+    def register_hash(self, key: str, app_hash: str):
+        """Usa um app_hash conhecido direto (sem listar empresas). `key` é o rótulo usado em company_get."""
+        self._hashes[digits(key)] = app_hash
 
     def company_get(self, cnpj: str, path: str, params: dict | None = None) -> requests.Response:
         """GET em /oneflow/empresa/... com o token da empresa (renova 1x se 401)."""

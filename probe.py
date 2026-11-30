@@ -7,6 +7,7 @@ Passo 1 - descobrir o hash/CNPJ das empresas do escritório:
 Passo 2 - sondar uma empresa numa competência (salva o JSON bruto em out/<timestamp>/):
     python probe.py 202606 --cnpj 00000000000000
     python probe.py 202606 --cnpj 00000000000000 --conta 1006 --tipo-folha 1
+    python probe.py 202606 --apphash joao-6g0j7e11        # direto pelo hash, sem listar empresas
 
 Nenhum POST de negócio é feito (o único POST é o refresh do token). Nada é escrito no OneFlow.
 Tokens nunca são impressos nem salvos em out/. Veja oneflow_auth.py para o fluxo de autenticação.
@@ -81,19 +82,23 @@ def main() -> int:
     ap.add_argument("competencia", nargs="?", help="AAAAMM, ex.: 202606")
     ap.add_argument("--listar-empresas", action="store_true", help="lista CNPJ/app_hash das empresas e sai")
     ap.add_argument("--cnpj", help="CNPJ da empresa (com ou sem máscara)")
+    ap.add_argument("--apphash", help="app_hash da empresa (alternativa ao --cnpj)")
     ap.add_argument("--conta", default="1006", help="conta p/ o razão (padrão: 1006 = banco no exemplo)")
     ap.add_argument("--tipo-folha", default="1", help="tipo de folha p/ recibos/totais (padrão: 1 = mensal)")
     args = ap.parse_args()
 
-    if not args.listar_empresas and not (args.competencia and args.cnpj):
-        ap.error("informe --listar-empresas, ou então COMPETENCIA e --cnpj")
+    if not args.listar_empresas and not (args.competencia and (args.cnpj or args.apphash)):
+        ap.error("informe --listar-empresas, ou então COMPETENCIA e (--cnpj ou --apphash)")
 
     load_dotenv()
     try:
         auth = OneFlowAuth()
         if args.listar_empresas:
             return listar_empresas(auth)
-        return sondar(auth, digits(args.cnpj), args.competencia, args.conta, args.tipo_folha)
+        key = digits(args.cnpj) if args.cnpj else "hash"
+        if args.apphash:
+            auth.register_hash(key, args.apphash)
+        return sondar(auth, key, args.competencia, args.conta, args.tipo_folha)
     except AuthError as e:
         print(f"ERRO de autenticação: {e}", file=sys.stderr)
         return 1

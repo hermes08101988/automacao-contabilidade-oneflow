@@ -35,9 +35,15 @@ cp .env.example .env        # preencha ONEFLOW_TOKEN e ONEFLOW_REFRESH_TOKEN
 
 python probe.py --listar-empresas                      # passo 1: CNPJ + app_hash de cada empresa
 python probe.py 202606 --cnpj 00000000000000           # passo 2: sonda uma empresa
+python probe.py 202606 --apphash joao-6g0j7e11         # ou direto pelo hash, sem listar
 ```
 
 Saída em `out/<timestamp>/*.json` (ignorado pelo git, pois contém dados de cliente; tokens são mascarados).
+
+## Formatos reais observados
+
+- `empresas/listar` → `[{"code":"200","result":{"empresas":[{"apphash","cnpj","razao"}],"totalEmpresas":N,"totalPaginas":N}}]`
+  (a chave é `apphash`, sem underscore; paginação começa em `pagina=1`).
 
 ## O que observar no resultado
 

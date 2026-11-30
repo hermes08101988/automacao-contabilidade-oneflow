@@ -45,6 +45,16 @@ Saída em `out/<timestamp>/*.json` (ignorado pelo git, pois contém dados de cli
 - `empresas/listar` → `[{"code":"200","result":{"empresas":[{"apphash","cnpj","razao"}],"totalEmpresas":N,"totalPaginas":N}}]`
   (a chave é `apphash`, sem underscore; paginação começa em `pagina=1`).
 
+- `balancete` → `result.balancete[]` com `classificacao`, `codigoReduzido`, `descricaoConta`, `saldoInicial`/`saldoInicialDC`,
+  `debito`, `credito`, `saldoFinal`/`saldoFinalDC` (todos os níveis, sintéticas e analíticas; sem flag de tipo — a folha é a conta de maior profundidade).
+- `planocontas/contas` → `result.planoContas[]` (50 por página; `totalDePaginas`) com `classificacao`, `codigoReduzido`, `descricao`,
+  `tipoConta` (`A` analítica / `T` sintética), `operacao`, `idConta`.
+- `moduloprocessostatus` → FIS: `result.apuracoes[{codigoImposto,status,...}]`; CTL/FPG: `result.status` (`Fechada`...).
+- `fiscal/apuracao/listar` → `result.APURACOES[]` (`CODIGO`, `STATUS` F, `TOTAL_APURADO`, campos `SN_*` do Simples).
+- `fiscal/documentos/totais` → `result.totais[]` (`modelo`, `quantidade`, `tipoMovimento`, `valorTotal`).
+- `folha/recibos/totais` → `result.recibos[]` (`totalLiquido`, `totalProventos`, `INSSSegurado`, `valorIRPF`...) + `valorTotal`, `status`.
+- Todas as respostas vêm como `{"code":"200","result":{...},"_req_uuid":...}`.
+
 ## O que observar no resultado
 
 - [ ] Formato do `balancete` (campos de conta, saldo anterior, débito, crédito, saldo atual)

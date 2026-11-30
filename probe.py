@@ -43,7 +43,7 @@ def listar_empresas(auth: OneFlowAuth) -> int:
     return 0
 
 
-def build_calls(comp: str, conta: str, tipo_folha: str) -> list[tuple[str, str, dict]]:
+def build_calls(comp: str, conta: str, conta_classif: str, tipo_folha: str) -> list[tuple[str, str, dict]]:
     return [
         ("empresa_dadosbasicos", "/oneflow/empresa/geral/dadosbasicos", {}),
         ("status_FIS", "/oneflow/empresa/moduloprocessostatus", {"competencia": comp, "modulo": "FIS"}),
@@ -51,9 +51,10 @@ def build_calls(comp: str, conta: str, tipo_folha: str) -> list[tuple[str, str, 
         ("status_FPG", "/oneflow/empresa/moduloprocessostatus", {"competencia": comp, "modulo": "FPG"}),
         ("balancete", "/oneflow/empresa/contabil/balancete",
          {"competenciaInicial": comp, "competenciaFinal": comp, "zeramento": "N"}),
-        ("planocontas_p1", "/oneflow/empresa/contabil/planocontas/contas", {"pagina": 1}),
         ("razao", "/oneflow/empresa/contabil/razao",
          {"conta": conta, "competenciaInicial": comp, "competenciaFinal": comp}),
+        ("razao_classif", "/oneflow/empresa/contabil/razao",
+         {"conta": conta_classif, "competenciaInicial": comp, "competenciaFinal": comp}),
         ("folha_recibos_totais", "/oneflow/empresa/folha/recibos/totais",
          {"competencia": comp, "tipoFolha": tipo_folha}),
         ("fiscal_apuracao_listar", "/oneflow/empresa/fiscal/apuracao/listar", {"competencia": comp}),
@@ -61,10 +62,24 @@ def build_calls(comp: str, conta: str, tipo_folha: str) -> list[tuple[str, str, 
     ]
 
 
-def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, tipo_folha: str) -> int:
+def plano_completo(auth: OneFlowAuth, cnpj: str) -> tuple[list, str]:
+    """Baixa todas as páginas do plano de contas (50 por página)."""
+    contas, info = [], ""
+    for pagina in range(1, 100):
+        r = auth.company_get(cnpj, "/oneflow/empresa/contabil/planocontas/contas", {"pagina": pagina})
+        if r.status_code != 200:
+            return contas, f"HTTP {r.status_code} na página {pagina}"
+        res = body_of(r).get("result", {})
+        contas += res.get("planoContas", [])
+        if pagina >= int(res.get("totalDePaginas", 1)):
+            break
+    return contas, f"{len(contas)} contas"
+
+
+def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, conta_classif: str, tipo_folha: str) -> int:
     out = new_out_dir()
     print(f"Empresa {cnpj} | competência {comp} -> {out}/\n")
-    for name, path, params in build_calls(comp, conta, tipo_folha):
+    for name, path, params in build_calls(comp, conta, conta_classif, tipo_folha):
         try:
             r = auth.company_get(cnpj, path, params)
             record = {"url": r.url, "status": r.status_code, "body": mask(body_of(r))}
@@ -74,6 +89,9 @@ def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, tipo_folha: str)
             info = f"ERRO de rede: {e}"
         (out / f"{name}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"  {name:28s} {info}")
+    contas, info = plano_completo(auth, cnpj)
+    (out / "planocontas.json").write_text(json.dumps(contas, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"  {'planocontas (todas as págs)':28s} {info}")
     return 0
 
 
@@ -84,6 +102,8 @@ def main() -> int:
     ap.add_argument("--cnpj", help="CNPJ da empresa (com ou sem máscara)")
     ap.add_argument("--apphash", help="app_hash da empresa (alternativa ao --cnpj)")
     ap.add_argument("--conta", default="1006", help="conta p/ o razão (padrão: 1006 = banco no exemplo)")
+    ap.add_argument("--conta-classif", default="1.1.01.003.001",
+                    help="mesma conta do razão, pela classificação (padrão: banco do plano OneFlow)")
     ap.add_argument("--tipo-folha", default="1", help="tipo de folha p/ recibos/totais (padrão: 1 = mensal)")
     args = ap.parse_args()
 
@@ -98,7 +118,7 @@ def main() -> int:
         key = digits(args.cnpj) if args.cnpj else "hash"
         if args.apphash:
             auth.register_hash(key, args.apphash)
-        return sondar(auth, key, args.competencia, args.conta, args.tipo_folha)
+        return sondar(auth, key, args.competencia, args.conta, args.conta_classif, args.tipo_folha)
     except AuthError as e:
         print(f"ERRO de autenticação: {e}", file=sys.stderr)
         return 1

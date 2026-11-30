@@ -1,54 +1,45 @@
 #!/usr/bin/env python3
 """Fase 0 - sonda SOMENTE LEITURA da API do OneFlow.
 
-Chama alguns GETs para uma competencia e salva a resposta bruta em
-out/<timestamp>/<nome>.json, para vermos os schemas reais (o swagger nao
-documenta o corpo das respostas).
+Passo 1 - descobrir o hash/CNPJ das empresas do escritório:
+    python probe.py --listar-empresas
 
-Uso:
-    python probe.py 202606
-    python probe.py 202606 --conta 1006      # conta p/ o razao (cod. reduzido ou classificacao)
-    python probe.py 202606 --tipo-folha 1
+Passo 2 - sondar uma empresa numa competência (salva o JSON bruto em out/<timestamp>/):
+    python probe.py 202606 --cnpj 00000000000000
+    python probe.py 202606 --cnpj 00000000000000 --conta 1006 --tipo-folha 1
 
-Nenhum POST e feito. Nada e escrito no OneFlow.
+Nenhum POST de negócio é feito (o único POST é o refresh do token). Nada é escrito no OneFlow.
+Tokens nunca são impressos nem salvos em out/. Veja oneflow_auth.py para o fluxo de autenticação.
 """
 import argparse
 import json
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
-import requests
 from dotenv import load_dotenv
 
-BASE_URL = "https://rest.oneflow.com.br/api"
+from oneflow_auth import AuthError, OneFlowAuth, body_of, digits, mask
+
+import requests
 
 
-class Client:
-    def __init__(self, token: str):
-        self.token = token.strip()
-        self.session = requests.Session()
-        self.use_bearer = None  # descobre no primeiro 401
+def new_out_dir() -> Path:
+    d = Path("out") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
-    def _header(self, bearer: bool) -> dict:
-        value = f"Bearer {self.token}" if bearer else self.token
-        return {"Authorization": value, "Accept": "application/json"}
 
-    def get(self, path: str, params: dict | None = None) -> requests.Response:
-        url = BASE_URL + path
-        if self.use_bearer is None:
-            # tenta o token "cru" e, se der 401, tenta com prefixo Bearer
-            r = self.session.get(url, params=params, headers=self._header(False), timeout=60)
-            if r.status_code == 401:
-                r2 = self.session.get(url, params=params, headers=self._header(True), timeout=60)
-                if r2.status_code != 401:
-                    self.use_bearer = True
-                    return r2
-            else:
-                self.use_bearer = False
-            return r
-        return self.session.get(url, params=params, headers=self._header(self.use_bearer), timeout=60)
+def listar_empresas(auth: OneFlowAuth) -> int:
+    companies = auth.list_companies()
+    out = new_out_dir()
+    (out / "_empresas_listar.json").write_text(
+        json.dumps(mask(auth.last_raw_pages), ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"{len(companies)} empresa(s) (resposta bruta em {out}/_empresas_listar.json)\n")
+    print(f"{'CNPJ':16s} {'APP_HASH':40s} RAZAO")
+    for c in companies:
+        print(f"{c['cnpj']:16s} {c['app_hash']:40s} {c['nome']}")
+    return 0
 
 
 def build_calls(comp: str, conta: str, tipo_folha: str) -> list[tuple[str, str, dict]]:
@@ -69,42 +60,43 @@ def build_calls(comp: str, conta: str, tipo_folha: str) -> list[tuple[str, str, 
     ]
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("competencia", help="AAAAMM, ex.: 202606")
-    ap.add_argument("--conta", default="1006", help="conta p/ o razao (padrao: 1006 = banco no exemplo)")
-    ap.add_argument("--tipo-folha", default="1", help="tipo de folha p/ recibos/totais (padrao: 1 = mensal)")
-    args = ap.parse_args()
-
-    load_dotenv()
-    token = os.getenv("ONEFLOW_TOKEN")
-    if not token:
-        print("ERRO: defina ONEFLOW_TOKEN no arquivo .env (veja .env.example)", file=sys.stderr)
-        return 1
-
-    out_dir = Path("out") / datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    client = Client(token)
-    print(f"Competencia {args.competencia} -> salvando em {out_dir}/\n")
-    for name, path, params in build_calls(args.competencia, args.conta, args.tipo_folha):
+def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, tipo_folha: str) -> int:
+    out = new_out_dir()
+    print(f"Empresa {cnpj} | competência {comp} -> {out}/\n")
+    for name, path, params in build_calls(comp, conta, tipo_folha):
         try:
-            r = client.get(path, params)
-            try:
-                body = r.json()
-            except ValueError:
-                body = r.text
-            record = {"url": r.url, "status": r.status_code, "body": body}
+            r = auth.company_get(cnpj, path, params)
+            record = {"url": r.url, "status": r.status_code, "body": mask(body_of(r))}
             info = f"HTTP {r.status_code}, {len(r.content)} bytes"
         except requests.RequestException as e:
-            record = {"url": BASE_URL + path, "status": None, "error": str(e)}
+            record = {"url": path, "status": None, "error": str(e)}
             info = f"ERRO de rede: {e}"
-        (out_dir / f"{name}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out / f"{name}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"  {name:28s} {info}")
-
-    scheme = {True: "Bearer <token>", False: "<token> puro", None: "indefinido"}[client.use_bearer]
-    print(f"\nAuthorization que funcionou: {scheme}")
     return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("competencia", nargs="?", help="AAAAMM, ex.: 202606")
+    ap.add_argument("--listar-empresas", action="store_true", help="lista CNPJ/app_hash das empresas e sai")
+    ap.add_argument("--cnpj", help="CNPJ da empresa (com ou sem máscara)")
+    ap.add_argument("--conta", default="1006", help="conta p/ o razão (padrão: 1006 = banco no exemplo)")
+    ap.add_argument("--tipo-folha", default="1", help="tipo de folha p/ recibos/totais (padrão: 1 = mensal)")
+    args = ap.parse_args()
+
+    if not args.listar_empresas and not (args.competencia and args.cnpj):
+        ap.error("informe --listar-empresas, ou então COMPETENCIA e --cnpj")
+
+    load_dotenv()
+    try:
+        auth = OneFlowAuth()
+        if args.listar_empresas:
+            return listar_empresas(auth)
+        return sondar(auth, digits(args.cnpj), args.competencia, args.conta, args.tipo_folha)
+    except AuthError as e:
+        print(f"ERRO de autenticação: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

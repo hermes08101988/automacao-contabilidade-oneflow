@@ -14,17 +14,30 @@ lançamentos manuais do mês e (se a API permitir) lançá-los, deixando só a c
 | 1 | Gera planilha/CSV de lançamentos propostos a partir de regras | Não | — |
 | 2 | `POST gerarlancamento` em empresa/competência de teste | Sim | — |
 
+## Autenticação (3 camadas, tokens JWT)
+
+Doc oficial: <https://ajuda.omie.com.br/pt-BR/articles/9113296-autenticacao-para-utilizacao-de-apis-do-oneflow>
+
+1. **Usuário de integração** (`ONEFLOW_TOKEN`, válido 24h) → renovado via `POST app.omie.com.br/api/portal/users/refresh-token/` com `{"token","refresh_token"}`.
+2. **Escritório**: `GET /api/portal/apps/` → item com `app_type=ONEFLOW` → `GET /apps/{app_hash}/token/`. Esse token lista as empresas (`/oneflow/escritorio/empresas/listar`), que trazem o `app_hash` de cada uma.
+3. **Empresa**: `GET /apps/{app_hash_da_empresa}/token/` → token usado em `/oneflow/empresa/...` (header `Authorization: Bearer <token>`).
+
+Implementado em `oneflow_auth.py`. A doc não mostra o formato das respostas dos endpoints de token,
+então a extração procura as chaves por nome (`token`, `refresh_token`, `app_hash`, `app_type`); se não achar,
+o erro mostra as chaves recebidas (nunca os valores). Tokens renovados ficam em `.tokens.json` (gitignored).
+
 ## Como rodar (fase 0)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # preencha ONEFLOW_TOKEN
-python probe.py 202606
+cp .env.example .env        # preencha ONEFLOW_TOKEN e ONEFLOW_REFRESH_TOKEN
+
+python probe.py --listar-empresas                      # passo 1: CNPJ + app_hash de cada empresa
+python probe.py 202606 --cnpj 00000000000000           # passo 2: sonda uma empresa
 ```
 
-Saída em `out/<timestamp>/*.json` (ignorado pelo git, pois contém dados de cliente).
-O script mostra no final se o header `Authorization` funcionou com o token puro ou com `Bearer `.
+Saída em `out/<timestamp>/*.json` (ignorado pelo git, pois contém dados de cliente; tokens são mascarados).
 
 ## O que observar no resultado
 
@@ -32,7 +45,8 @@ O script mostra no final se o header `Authorization` funcionou com o token puro 
 - [ ] `razao` traz `id` e `documento` dos lançamentos? (necessário p/ evitar duplicidade e excluir)
 - [ ] `planocontas` traz classificação **e** código reduzido?
 - [ ] `moduloprocessostatus` — quais valores indica "fechado"?
-- [ ] Token é por empresa? (os endpoints `/empresa/...` não recebem CNPJ)
+- [ ] Validade do token do escritório e da empresa (a doc só informa a do usuário: 24h)
+- [ ] Formato das respostas de `apps/`, `apps/{hash}/token/` e `empresas/listar`
 
 ## Layout do lançamento manual atual (planilha de importação do OneFlow)
 

@@ -76,6 +76,26 @@ def plano_completo(auth: OneFlowAuth, cnpj: str) -> tuple[list, str]:
     return contas, f"{len(contas)} contas"
 
 
+def razao_movimentadas(auth: OneFlowAuth, cnpj: str, comp: str, out: Path):
+    """O razão veio vazio p/ o banco; testa todas as contas analíticas com movimento no balancete."""
+    try:
+        rows = json.loads((out / "balancete.json").read_text(encoding="utf-8"))["body"]["result"]["balancete"]
+    except Exception:
+        return
+    cls = [r["classificacao"] for r in rows]
+    folhas = [r for r in rows if (r["debito"] or r["credito"])
+              and not any(o.startswith(r["classificacao"] + ".") for o in cls)]
+    for r in folhas:
+        resp = auth.company_get(cnpj, "/oneflow/empresa/contabil/razao",
+                                {"conta": r["classificacao"], "competenciaInicial": comp, "competenciaFinal": comp})
+        body = body_of(resp)
+        n = len(body.get("result", {}).get("lancamentos", [])) if isinstance(body, dict) else "?"
+        (out / f"razao_{r['codigoReduzido']}.json").write_text(
+            json.dumps({"url": resp.url, "status": resp.status_code, "body": body}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+        print(f"  razao_{r['codigoReduzido']:<22s} HTTP {resp.status_code}, {n} lançamentos  ({r['descricaoConta']})")
+
+
 def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, conta_classif: str, tipo_folha: str) -> int:
     out = new_out_dir()
     print(f"Empresa {cnpj} | competência {comp} -> {out}/\n")
@@ -89,6 +109,7 @@ def sondar(auth: OneFlowAuth, cnpj: str, comp: str, conta: str, conta_classif: s
             info = f"ERRO de rede: {e}"
         (out / f"{name}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"  {name:28s} {info}")
+    razao_movimentadas(auth, cnpj, comp, out)
     contas, info = plano_completo(auth, cnpj)
     (out / "planocontas.json").write_text(json.dumps(contas, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"  {'planocontas (todas as págs)':28s} {info}")

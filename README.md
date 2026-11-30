@@ -11,8 +11,24 @@ lançamentos manuais do mês e (se a API permitir) lançá-los, deixando só a c
 | Fase | O que faz | Escreve no OneFlow? | Status |
 |------|-----------|---------------------|--------|
 | 0 | `probe.py`: chama GETs e salva o JSON bruto para vermos os schemas reais | Não | em teste |
-| 1 | Gera planilha/CSV de lançamentos propostos a partir de regras | Não | — |
+| 1 | `propor.py`: lê a saída do probe (offline) e gera CSV/XLSX de pagamentos propostos, no layout de importação do OneFlow | Não | em teste |
 | 2 | `POST gerarlancamento` em empresa/competência de teste | Sim | — |
+
+## Fase 1 - propor lançamentos (offline)
+
+```bash
+py probe.py 202606 --cnpj <cnpj>                      # baixa os dados (gera out/<timestamp>/)
+py propor.py out/<timestamp> 202606 --despesa-adm 150  # gera propostas/*.csv e *.xlsx
+py propor.py out/<timestamp> 202606 --dividendos zerar-banco
+```
+
+Pagamentos de fim de mês (data = último dia, crédito no Banco): Simples (`TOTAL_APURADO`), INSS retido
+(`INSSSegurado`), pró-labore (`totalLiquido`), dividendos e despesa administrativa (valor manual).
+Dividendos: `saldo-anterior` paga o saldo inicial de "Dividendos a Pagar" (padrão); `zerar-banco` paga o que sobrar no Banco.
+O `.xlsx` usa `templates/OneFlow_Lancamento_Contabil.xlsx` (planilha de importação do OneFlow, sem dados).
+O script alerta se o contábil está fechado, se folha/fiscal não estão fechados ou se já há débito na conta (possível duplicidade).
+
+Validação: numa empresa com o mês já lançado à mão (jun/2026), as 4 propostas automáticas bateram com os lançamentos reais.
 
 ## Autenticação (3 camadas, tokens JWT)
 
@@ -76,5 +92,8 @@ Exemplo mensal (valores omitidos): pagamento de despesa administrativa, dividend
 Simples Nacional, INSS retido, pró-labore — todos creditando a conta `1006` (banco).
 
 ## Diário de testes
+
+- 30/11/2026: auth em 3 camadas OK; GETs de status, balancete, plano de contas (768 contas / 16 págs), folha e fiscal OK.
+  `razao` voltou vazio para o Banco (cód. reduzido e classificação) apesar de haver movimento no balancete -> probe agora testa todas as contas movimentadas.
 
 _(registrar aqui o resultado de cada teste)_

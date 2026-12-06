@@ -1,5 +1,7 @@
 # automacao-contabilidade-oneflow
 
+> **Continuando o projeto?** Leia [`docs/HANDOFF.md`](docs/HANDOFF.md): regras de negócio, descobertas sobre a API, estado atual e plano da fase 2.
+
 Testes de automação do fechamento contábil usando a API oficial do OneFlow
 (swagger v2.2.0, `https://rest.oneflow.com.br/api`).
 
